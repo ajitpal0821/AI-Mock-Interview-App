@@ -8,12 +8,14 @@ import { useAuth } from "@clerk/react";
 import { useParams } from "react-router-dom";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/config/firebase.config";
+import type { InterviewQuestion } from "@/types";
 
 interface QuestionSectionProps {
-  questions: { question: string; answer: string }[];
+  questions: InterviewQuestion[];
+  techStackNormalized?: string[];
 }
 
-export const Questionsection = ({ questions }: QuestionSectionProps) => {
+export const Questionsection = ({ questions, techStackNormalized }: QuestionSectionProps) => {
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
   const [isPlaying, setPlaying] = useState(false);
   const [isWebcamOn, setWebcamOn] = useState(true);
@@ -34,7 +36,9 @@ export const Questionsection = ({ questions }: QuestionSectionProps) => {
           where("mockIdRef", "==", interviewId)
         );
         const snap = await getDocs(q);
-        const answeredTexts = snap.docs.map((d) => d.data().question as string);
+        const answeredTexts = snap.docs
+          .filter((d) => d.data().isActive !== false)
+          .map((d) => d.data().question as string);
         setAnsweredQuestions(answeredTexts);
       } catch (err) {
         console.error("Error fetching answered questions:", err);
@@ -121,10 +125,17 @@ export const Questionsection = ({ questions }: QuestionSectionProps) => {
 
         {/* Active Question Header & TTS Button */}
         <div className="p-5 rounded-2xl bg-[#fbfbfd] dark:bg-neutral-900/60 border border-[#d2d2d7]/50 dark:border-neutral-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
-              Question {activeQuestionIndex + 1} of {questions.length}
-            </span>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
+                Question {activeQuestionIndex + 1} of {questions.length}
+              </span>
+              {activeQuestion.topic && (
+                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-white dark:bg-neutral-800 text-[#1d1d1f] dark:text-[#f5f5f7] border border-[#d2d2d7]/60 dark:border-neutral-700">
+                  {activeQuestion.topic}
+                </span>
+              )}
+            </div>
 
             <Button
               size="sm"
@@ -155,6 +166,7 @@ export const Questionsection = ({ questions }: QuestionSectionProps) => {
         <RecordAnswer
           key={activeQuestionIndex}
           question={activeQuestion}
+          techStackNormalized={techStackNormalized}
           isWebcamOn={isWebcamOn}
           setWebcamOn={setWebcamOn}
           onAnswerSaved={handleAnswerSaved}

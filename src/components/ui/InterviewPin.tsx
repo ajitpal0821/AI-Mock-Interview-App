@@ -37,14 +37,25 @@ export const InterviewPin = ({ interview, ontMockPage = false, onDelete }: Inter
       setIsDeleting(true);
       await deleteDoc(doc(db, "interviews", interview.id));
 
-      // Cascade delete orphaned answers scoped strictly to the authenticated user
+      // Cascade delete orphaned answers and attempt history scoped strictly to the authenticated user
       const answersQuery = query(
         collection(db, "answers"),
         where("userId", "==", userId),
         where("mockIdRef", "==", interview.id)
       );
-      const answersSnap = await getDocs(answersQuery);
-      const deletePromises = answersSnap.docs.map((d) => deleteDoc(d.ref));
+      const attemptsQuery = query(
+        collection(db, "answer_attempts"),
+        where("userId", "==", userId),
+        where("mockIdRef", "==", interview.id)
+      );
+      const [answersSnap, attemptsSnap] = await Promise.all([
+        getDocs(answersQuery),
+        getDocs(attemptsQuery),
+      ]);
+      const deletePromises = [
+        ...answersSnap.docs.map((d) => deleteDoc(d.ref)),
+        ...attemptsSnap.docs.map((d) => deleteDoc(d.ref)),
+      ];
       await Promise.all(deletePromises);
 
       toast.success("Scenario removed", {

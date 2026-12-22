@@ -34,9 +34,12 @@ import { Button } from "./button";
 import { Textarea } from "./textarea";
 import { cn } from "@/lib/utils";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
+import { createAttemptId, toIsoTimestamp } from "@/lib/interview-schema";
+import type { InterviewQuestion } from "@/types";
 
 interface RecordAnswerProps {
-  question: { question: string; answer: string };
+  question: InterviewQuestion;
+  techStackNormalized?: string[];
   isWebcamOn: boolean;
   setWebcamOn: (state: boolean) => void;
   onAnswerSaved?: (questionText: string) => void;
@@ -44,6 +47,7 @@ interface RecordAnswerProps {
 
 export const RecordAnswer = ({
   question,
+  techStackNormalized,
   isWebcamOn,
   setWebcamOn,
   onAnswerSaved,
@@ -82,6 +86,9 @@ export const RecordAnswer = ({
         const querySnapshot = await getDocs(userAnswerQuery);
         if (!querySnapshot.empty && isMounted) {
           const docData = querySnapshot.docs[0].data();
+          if (docData.isActive === false) {
+            return;
+          }
           if (docData.useranswer) {
             setTranscript(docData.useranswer);
           }
@@ -183,7 +190,8 @@ export const RecordAnswer = ({
 
   const saveUserAnswer = async () => {
     setLoading(true);
-    if (!aiResponse) {
+    if (!aiResponse || !userId || !interviewId) {
+      setLoading(false);
       return;
     }
     try {
@@ -194,21 +202,85 @@ export const RecordAnswer = ({
         where("question", "==", question.question)
       );
       const querySnapshot = await getDocs(userAnswerQuery);
+      const attemptId = createAttemptId();
+      const recordedAtIso = new Date().toISOString();
+      const questionTopic = question.topic?.trim() || undefined;
+      const attemptsCollection = collection(db, "answer_attempts");
+
       if (!querySnapshot.empty) {
-        // Update existing answer document
-        const existingDocId = querySnapshot.docs[0].id;
-        await updateDoc(doc(db, "answers", existingDocId), {
+        const existingDoc = querySnapshot.docs[0];
+        const existingData = existingDoc.data();
+
+        if (existingData.userId !== userId) {
+          throw new Error("Unauthorized attempt to update another user's answer.");
+        }
+
+        const nextAttemptNumber = (existingData.attemptNumber ?? 1) + 1;
+        const resolvedTopic = questionTopic ?? existingData.topic;
+        const resolvedTech =
+          techStackNormalized && techStackNormalized.length > 0
+            ? techStackNormalized
+            : existingData.techStackNormalized;
+
+        // Backfill legacy pre-Phase-2 answer into answer_attempts before updating so history is preserved
+        if (!existingData.attemptId && existingData.useranswer) {
+          await addDoc(attemptsCollection, {
+            attemptId: `legacy_${existingDoc.id}_v1`,
+            attemptNumber: 1,
+            userId,
+            mockIdRef: interviewId,
+            answerDocId: existingDoc.id,
+            question: existingData.question || question.question,
+            correctanswer: existingData.correctanswer || question.answer,
+            useranswer: existingData.useranswer,
+            aiRating: existingData.aiRating ?? 0,
+            aiFeedback: existingData.aiFeedback ?? "",
+            ...(resolvedTopic ? { topic: resolvedTopic } : {}),
+            ...(resolvedTech?.length ? { techStackNormalized: resolvedTech } : {}),
+            recordedAtIso: toIsoTimestamp(
+              existingData.updatedAt ?? existingData.updateAt ?? existingData.createdAt ?? existingData.createAt
+            ),
+            createdAt: existingData.createdAt ?? existingData.createAt ?? serverTimestamp(),
+          });
+        }
+
+        // Update active answer document while preserving immutable history in answer_attempts
+        await updateDoc(doc(db, "answers", existingDoc.id), {
           useranswer: currentAnswer,
           aiFeedback: aiResponse.feedback,
           aiRating: aiResponse.ratings,
+          attemptId,
+          attemptNumber: nextAttemptNumber,
+          isActive: true,
+          ...(resolvedTopic ? { topic: resolvedTopic } : {}),
+          ...(resolvedTech?.length ? { techStackNormalized: resolvedTech } : {}),
+          updatedAt: serverTimestamp(),
           updateAt: serverTimestamp(),
         });
+
+        await addDoc(attemptsCollection, {
+          attemptId,
+          attemptNumber: nextAttemptNumber,
+          userId,
+          mockIdRef: interviewId,
+          answerDocId: existingDoc.id,
+          question: question.question,
+          correctanswer: question.answer,
+          useranswer: currentAnswer,
+          aiRating: aiResponse.ratings,
+          aiFeedback: aiResponse.feedback,
+          ...(resolvedTopic ? { topic: resolvedTopic } : {}),
+          ...(resolvedTech?.length ? { techStackNormalized: resolvedTech } : {}),
+          recordedAtIso,
+          createdAt: serverTimestamp(),
+        });
+
         toast.success("Answer Updated", {
-          description: "Your revised response and score have been saved to your report.",
+          description: `Attempt #${nextAttemptNumber} saved. Previous attempts remain preserved in your history.`,
         });
       } else {
         const questionAnswerRef = collection(db, "answers");
-        await addDoc(questionAnswerRef, {
+        const createdAnswerRef = await addDoc(questionAnswerRef, {
           userId,
           mockIdRef: interviewId,
           question: question.question,
@@ -216,9 +288,33 @@ export const RecordAnswer = ({
           correctanswer: question.answer,
           aiFeedback: aiResponse.feedback,
           aiRating: aiResponse.ratings,
+          attemptId,
+          attemptNumber: 1,
+          isActive: true,
+          ...(questionTopic ? { topic: questionTopic } : {}),
+          ...(techStackNormalized?.length ? { techStackNormalized } : {}),
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
           updateAt: serverTimestamp(),
         });
+
+        await addDoc(attemptsCollection, {
+          attemptId,
+          attemptNumber: 1,
+          userId,
+          mockIdRef: interviewId,
+          answerDocId: createdAnswerRef.id,
+          question: question.question,
+          correctanswer: question.answer,
+          useranswer: currentAnswer,
+          aiRating: aiResponse.ratings,
+          aiFeedback: aiResponse.feedback,
+          ...(questionTopic ? { topic: questionTopic } : {}),
+          ...(techStackNormalized?.length ? { techStackNormalized } : {}),
+          recordedAtIso,
+          createdAt: serverTimestamp(),
+        });
+
         toast.success("Saved to Report", {
           description: "Your answer and feedback have been added to your session report.",
         });

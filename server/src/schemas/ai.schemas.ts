@@ -13,6 +13,7 @@ export const GenerateQuestionsInputSchema = z.object({
 export const QuestionItemSchema = z.object({
   question: z.string().trim().min(5),
   answer: z.string().trim().min(10),
+  topic: z.string().trim().min(2).max(80).optional(),
 });
 
 export const GeneratedQuestionsOutputSchema = z.array(QuestionItemSchema).min(1).max(10);
@@ -22,10 +23,15 @@ export type GeneratedQuestion = z.infer<typeof QuestionItemSchema>;
 
 export const geminiQuestionsResponseSchema: Schema = {
   type: Type.ARRAY,
-  description: "Exactly 5 technical interview questions with structured benchmark answers.",
+  description: "Exactly 5 technical interview questions with concise topic tags and structured benchmark answers.",
   items: {
     type: Type.OBJECT,
     properties: {
+      topic: {
+        type: Type.STRING,
+        description:
+          "Concise 2-4 word technical topic tag (e.g., 'React Hooks', 'JavaScript Closures', 'Node.js Event Loop', 'Database Indexing', 'AWS Networking').",
+      },
       question: {
         type: Type.STRING,
         description: "A realistic technical interview question calibrated to the role.",
@@ -35,7 +41,7 @@ export const geminiQuestionsResponseSchema: Schema = {
         description: "A clear, structured, professional benchmark answer.",
       },
     },
-    required: ["question", "answer"],
+    required: ["topic", "question", "answer"],
   },
 };
 

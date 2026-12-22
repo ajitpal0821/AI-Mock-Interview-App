@@ -11,6 +11,7 @@ import { ArrowRight, Newspaper } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useAuth } from "@clerk/react";
+import { normalizeTechStack } from "@/lib/interview-schema";
 
 const MockInterviewPage = () => {
   const { interviewId } = useParams<{ interviewId: string }>();
@@ -102,7 +103,12 @@ const MockInterviewPage = () => {
       {/* Main Question & Recording Section */}
       {interview?.questions && interview.questions.length > 0 && (
         <div className="w-full pt-2">
-          <Questionsection questions={interview.questions} />
+          <Questionsection
+            questions={interview.questions}
+            techStackNormalized={
+              interview.techStackNormalized ?? normalizeTechStack(interview.techStack)
+            }
+          />
         </div>
       )}
 

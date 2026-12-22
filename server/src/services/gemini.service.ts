@@ -180,7 +180,7 @@ export interface GeminiService {
 export const geminiService: GeminiService = {
   generateQuestions(input: GenerateQuestionsInput, userId: string): Promise<GeneratedQuestion[]> {
     const prompt = `
-Generate EXACTLY 5 technical interview questions with detailed benchmark answers.
+Generate EXACTLY 5 technical interview questions with a specific topic tag and detailed benchmark answer for each.
 
 Job Information:
 - Job Position: ${input.position}
@@ -188,14 +188,17 @@ Job Information:
 - Years of Experience Required: ${input.experience}
 - Tech Stack: ${input.techStack}
 
-Keep answers clear, structured, accurate, and calibrated to ${input.experience} years of experience.
+Requirements:
+- Assign each question a concise, specific 2-4 word "topic" tag (e.g., "React Hooks", "JavaScript Closures", "Node.js Event Loop", "Database Indexing", "AWS Networking").
+- Cover distinct technical areas relevant to the tech stack and role.
+- Keep answers clear, structured, accurate, and calibrated to ${input.experience} years of experience.
 `.trim();
 
     return runStructuredGeneration({
       task: "generate_questions",
       profile: "generation",
       systemInstruction:
-        "You are an experienced technical interviewer. Produce realistic, role-calibrated technical interview questions and clear benchmark answers strictly matching the requested JSON schema.",
+        "You are an experienced technical interviewer. Produce realistic, role-calibrated technical interview questions with concise topic tags and clear benchmark answers strictly matching the requested JSON schema.",
       prompt,
       responseSchema: geminiQuestionsResponseSchema,
       zodSchema: GeneratedQuestionsOutputSchema,

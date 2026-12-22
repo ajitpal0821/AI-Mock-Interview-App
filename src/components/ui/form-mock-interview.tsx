@@ -15,6 +15,7 @@ import { Input } from "./input"
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Textarea } from "./textarea"
 import { aiClient } from "@/lib/ai-client"
+import { normalizeTechStack } from "@/lib/interview-schema"
 import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore"
 import { db } from "@/config/firebase.config"
 import ConfirmModal from "./confirm-modal"
@@ -80,19 +81,25 @@ export const FormMockInterview = ({ initialData }: FormMockInterviewProps) => {
         throw new Error("Invalid questions received from AI.");
       }
 
+      const techStackNormalized = normalizeTechStack(data.techStack);
+
       if (initialData) {
         await updateDoc(doc(db, "interviews", initialData.id), {
           ...data,
+          techStackNormalized,
           questions: aiResult,
+          updatedAt: serverTimestamp(),
           updateAt: serverTimestamp(),
         });
         toast.success("Scenario updated", { description: "Questions recalibrated successfully." });
       } else {
         await addDoc(collection(db, "interviews"), {
           ...data,
+          techStackNormalized,
           userId,
           questions: aiResult,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
           updateAt: serverTimestamp(),
         });
         toast.success("Scenario created", { description: "Your 5 rehearsal questions are ready." });
@@ -122,14 +129,25 @@ export const FormMockInterview = ({ initialData }: FormMockInterviewProps) => {
       setDeleting(true);
       await deleteDoc(doc(db, "interviews", initialData.id));
 
-      // Clean up orphaned answers scoped strictly to the authenticated user
+      // Clean up orphaned answers and attempt history scoped strictly to the authenticated user
       const answersQuery = query(
         collection(db, "answers"),
         where("userId", "==", userId),
         where("mockIdRef", "==", initialData.id)
       );
-      const answersSnap = await getDocs(answersQuery);
-      const deletePromises = answersSnap.docs.map((docSnap) => deleteDoc(docSnap.ref));
+      const attemptsQuery = query(
+        collection(db, "answer_attempts"),
+        where("userId", "==", userId),
+        where("mockIdRef", "==", initialData.id)
+      );
+      const [answersSnap, attemptsSnap] = await Promise.all([
+        getDocs(answersQuery),
+        getDocs(attemptsQuery),
+      ]);
+      const deletePromises = [
+        ...answersSnap.docs.map((docSnap) => deleteDoc(docSnap.ref)),
+        ...attemptsSnap.docs.map((docSnap) => deleteDoc(docSnap.ref)),
+      ];
       await Promise.all(deletePromises);
 
       toast.success("Scenario removed", {

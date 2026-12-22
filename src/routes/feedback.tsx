@@ -2,14 +2,17 @@ import { db } from "@/config/firebase.config";
 import type { Interview, UserAnswer } from "@/types";
 import { useAuth } from "@clerk/react";
 import {
+  addDoc,
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
   query,
+  serverTimestamp,
+  updateDoc,
   where,
 } from "firebase/firestore";
+import { toIsoTimestamp } from "@/lib/interview-schema";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -92,10 +95,12 @@ const Feedback = () => {
 
         const querySnap = await getDocs(feedQueryResult);
 
-        const interviewData: UserAnswer[] = querySnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        })) as UserAnswer[];
+        const interviewData: UserAnswer[] = querySnap.docs
+          .map((doc) => ({
+            id: doc.id,
+            ...doc.data(),
+          }) as UserAnswer)
+          .filter((item) => item.isActive !== false);
 
         setFeedbacks(interviewData);
       } catch (error) {
@@ -122,17 +127,58 @@ const Feedback = () => {
         where("mockIdRef", "==", interviewId)
       );
       const querySnap = await getDocs(feedQueryResult);
-      const deletePromises = querySnap.docs.map((d) => deleteDoc(d.ref));
-      await Promise.all(deletePromises);
+      const attemptsCollection = collection(db, "answer_attempts");
+
+      // Preserve historical attempts instead of hard-deleting answers on retake
+      const archivePromises = querySnap.docs
+        .filter((d) => d.data().isActive !== false)
+        .map(async (d) => {
+          const data = d.data();
+
+          // Snapshot legacy pre-Phase-2 answers into answer_attempts before archiving
+          const legacyAttemptId = !data.attemptId ? `legacy_${d.id}_v1` : undefined;
+          if (legacyAttemptId && data.useranswer) {
+            await addDoc(attemptsCollection, {
+              attemptId: legacyAttemptId,
+              attemptNumber: 1,
+              userId,
+              mockIdRef: interviewId,
+              answerDocId: d.id,
+              question: data.question ?? "",
+              correctanswer: data.correctanswer ?? "",
+              useranswer: data.useranswer ?? "",
+              aiRating: data.aiRating ?? 0,
+              aiFeedback: data.aiFeedback ?? "",
+              ...(data.topic ? { topic: data.topic } : {}),
+              ...(data.techStackNormalized?.length
+                ? { techStackNormalized: data.techStackNormalized }
+                : {}),
+              recordedAtIso: toIsoTimestamp(
+                data.updatedAt ?? data.updateAt ?? data.createdAt ?? data.createAt
+              ),
+              createdAt: data.createdAt ?? data.createAt ?? serverTimestamp(),
+            });
+          }
+
+          await updateDoc(d.ref, {
+            isActive: false,
+            ...(legacyAttemptId ? { attemptId: legacyAttemptId, attemptNumber: 1 } : {}),
+            archivedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            updateAt: serverTimestamp(),
+          });
+        });
+
+      await Promise.all(archivePromises);
 
       setFeedbacks([]);
       setIsConfirmOpen(false);
-      toast.success("Responses cleared", {
-        description: "Your answers have been reset. Redirecting to rehearsal studio...",
+      toast.success("Ready for fresh retake", {
+        description: "Previous attempt archived in your history. Redirecting to rehearsal studio...",
       });
       navigate(`/generate/interview/${interviewId}/start`);
     } catch (error) {
-      console.error("Error resetting answers:", error);
+      console.error("Error archiving answers for retake:", error);
       toast.error("Failed to reset responses");
     } finally {
       setResetting(false);

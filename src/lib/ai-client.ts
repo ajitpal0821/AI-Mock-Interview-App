@@ -1,6 +1,7 @@
 export interface GeneratedQuestion {
   question: string;
   answer: string;
+  topic?: string;
 }
 
 export interface EvaluationResult {
