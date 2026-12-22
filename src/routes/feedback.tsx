@@ -63,10 +63,18 @@ const Feedback = () => {
       setLoading(true);
 
       try {
-        // Fetch interview scenario
+        // Fetch interview scenario and verify ownership
         const interviewDoc = await getDoc(doc(db, "interviews", interviewId));
         if (interviewDoc.exists()) {
-          setInterview({ id: interviewId, ...interviewDoc.data() } as Interview);
+          const data = interviewDoc.data() as Omit<Interview, "id">;
+          if (data.userId !== userId) {
+            toast.error("Access denied", {
+              description: "You do not have permission to view this performance report.",
+            });
+            navigate("/generate", { replace: true });
+            return;
+          }
+          setInterview({ id: interviewId, ...data } as Interview);
         } else {
           toast.error("Scenario not found", {
             description: "The requested interview scenario does not exist or has been deleted.",

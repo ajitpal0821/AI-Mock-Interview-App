@@ -23,6 +23,19 @@ dist-ssr
 *.sln
 *.sw?
 
-#
+# Environment & Secret files
+.env
 *.env
 .env.*
+server/.env
+!*.env.example
+!server/.env.example
+
+# Firebase Admin service account credentials
+*firebase-adminsdk*.json
+serviceAccountKey.json
+service-account*.json
+server/*.json
+!server/package.json
+!server/package-lock.json
+!server/tsconfig.json

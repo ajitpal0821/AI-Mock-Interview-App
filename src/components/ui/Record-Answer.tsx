@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import WebCam from "react-webcam";
 import { toast } from "sonner";
-import { generateAIContent } from "@/scripts";
+import { aiClient, type EvaluationResult } from "@/lib/ai-client";
 import SaveModal from "./save-modal";
 import { db } from "@/config/firebase.config";
 import {
@@ -42,11 +42,6 @@ interface RecordAnswerProps {
   onAnswerSaved?: (questionText: string) => void;
 }
 
-interface AIResponse {
-  ratings: number;
-  feedback: string;
-}
-
 export const RecordAnswer = ({
   question,
   isWebcamOn,
@@ -66,10 +61,10 @@ export const RecordAnswer = ({
 
   const [isManualEditing, setIsManualEditing] = useState(false);
   const [isAiGeneratingResponse, setIsAiGeneratingResponse] = useState(false);
-  const [aiResponse, setAiResponse] = useState<AIResponse | null>(null);
+  const [aiResponse, setAiResponse] = useState<EvaluationResult | null>(null);
   const [open, setOpen] = useState(false);
   const [isloading, setLoading] = useState(false);
-  const { userId } = useAuth();
+  const { userId, getToken } = useAuth();
   const { interviewId } = useParams();
 
   // Pre-load existing answer and evaluation if previously recorded
@@ -135,56 +130,30 @@ export const RecordAnswer = ({
     }
   };
 
-  const cleanAIResponse = (response: string): AIResponse | undefined => {
-    try {
-      let cleaned = response.trim();
-      cleaned = cleaned.replace(/```json|```/g, "");
-      const match = cleaned.match(/\{[\s\S]*\}/);
-      if (!match) return undefined;
-      return JSON.parse(match[0]);
-    } catch (error) {
-      console.error("Parsing error:", error);
-      return undefined;
-    }
-  };
-
   const generateResult = async (
     q: string,
     idealAnswer: string,
     userAns: string
-  ): Promise<AIResponse | undefined> => {
+  ): Promise<EvaluationResult | undefined> => {
     setIsAiGeneratingResponse(true);
-    const prompt = `
-Evaluate the user's answer.
-
-Return ONLY valid JSON. No explanation, no markdown.
-
-Format:
-{
-  "ratings": number,
-  "feedback": "string"
-}
-
-Rules:
-- ratings must be between 1 and 10
-- feedback must be concise, constructive and helpful
-- do NOT include backslashes (\\), regex, or special escape characters
-- do NOT include extra text
-
-Question: ${q}
-User Answer: ${userAns}
-Correct Answer: ${idealAnswer}
-`;
     try {
-      const rawText = await generateAIContent(prompt);
-      const parsedResult: AIResponse | undefined = cleanAIResponse(rawText || "");
-      return parsedResult;
-    } catch (error) {
-      console.error("AI Generation Error:", error);
+      const token = await getToken();
+      return await aiClient.evaluateAnswer(
+        {
+          interviewId,
+          question: q,
+          idealAnswer,
+          userAnswer: userAns,
+        },
+        token
+      );
+    } catch (error: any) {
+      console.error("AI Evaluation Error:", error);
       toast.error("Evaluation Error", {
-        description: "An error occurred while generating feedback, please try again.",
+        description:
+          error?.message || "An error occurred while generating feedback, please try again.",
       });
-      return { ratings: 5, feedback: "Unable to generate detailed feedback at this moment." };
+      return undefined;
     } finally {
       setIsAiGeneratingResponse(false);
     }

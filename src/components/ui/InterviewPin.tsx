@@ -8,6 +8,7 @@ import { useState } from "react";
 import { deleteDoc, doc, collection, query, where, getDocs } from "firebase/firestore";
 import { db } from "@/config/firebase.config";
 import { toast } from "sonner";
+import { useAuth } from "@clerk/react";
 import ConfirmModal from "./confirm-modal";
 
 interface InterviewPinProps {
@@ -18,19 +19,28 @@ interface InterviewPinProps {
 
 export const InterviewPin = ({ interview, ontMockPage = false, onDelete }: InterviewPinProps) => {
   const navigate = useNavigate();
+  const { userId } = useAuth();
   const [isDeleting, setIsDeleting] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
 
   const executeDelete = async () => {
-    if (!interview?.id) return;
+    if (!interview?.id || !userId) return;
+    if (interview.userId !== userId) {
+      toast.error("Access denied", {
+        description: "You do not have permission to delete this scenario.",
+      });
+      setIsConfirmOpen(false);
+      return;
+    }
 
     try {
       setIsDeleting(true);
       await deleteDoc(doc(db, "interviews", interview.id));
 
-      // Cascade delete orphaned answers
+      // Cascade delete orphaned answers scoped strictly to the authenticated user
       const answersQuery = query(
         collection(db, "answers"),
+        where("userId", "==", userId),
         where("mockIdRef", "==", interview.id)
       );
       const answersSnap = await getDocs(answersQuery);

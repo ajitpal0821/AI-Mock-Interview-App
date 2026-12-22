@@ -10,9 +10,11 @@ import { Play, ShieldCheck, Video, VideoOff, WebcamIcon, CheckCircle2, Mic } fro
 import { InterviewPin } from "@/components/ui/InterviewPin";
 import WebCam from "react-webcam";
 import { toast } from "sonner";
+import { useAuth } from "@clerk/react";
 
 export const MockLoadPage = () => {
   const { interviewId } = useParams<{ interviewId: string }>();
+  const { userId } = useAuth();
   const [interview, setInterview] = useState<Interview | null>(null);
   const [loading, setLoading] = useState(true);
   const [isWebCamEnabled, setWebCamEnabled] = useState(false);
@@ -21,11 +23,19 @@ export const MockLoadPage = () => {
 
   useEffect(() => {
     const fetchInterview = async () => {
-      if (interviewId) {
+      if (interviewId && userId) {
         try {
           const interviewDoc = await getDoc(doc(db, "interviews", interviewId));
           if (interviewDoc.exists()) {
-            setInterview({ id: interviewId, ...interviewDoc.data() } as Interview);
+            const data = interviewDoc.data() as Omit<Interview, "id">;
+            if (data.userId !== userId) {
+              toast.error("Access denied", {
+                description: "You do not have permission to access this interview scenario.",
+              });
+              navigate("/generate", { replace: true });
+              return;
+            }
+            setInterview({ id: interviewId, ...data } as Interview);
           } else {
             toast.error("Scenario not found", {
               description: "The requested interview scenario does not exist or has been deleted.",
@@ -41,7 +51,7 @@ export const MockLoadPage = () => {
       }
     };
     fetchInterview();
-  }, [interviewId, navigate]);
+  }, [interviewId, userId, navigate]);
 
   if (loading) {
     return <LoaderPage className="w-full h-[60vh]" title="Loading Session..." description="Fetching your customized scenario details" />;

@@ -10,20 +10,30 @@ import { Headings } from "@/components/ui/headings";
 import { ArrowRight, Newspaper } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { useAuth } from "@clerk/react";
 
 const MockInterviewPage = () => {
   const { interviewId } = useParams<{ interviewId: string }>();
+  const { userId } = useAuth();
   const [interview, setInterview] = useState<Interview | null>(null);
   const [isloading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
     const fetchInterview = async () => {
-      if (interviewId) {
+      if (interviewId && userId) {
         try {
           const interviewDoc = await getDoc(doc(db, "interviews", interviewId));
           if (interviewDoc.exists()) {
-            setInterview({ id: interviewId, ...interviewDoc.data() } as Interview);
+            const data = interviewDoc.data() as Omit<Interview, "id">;
+            if (data.userId !== userId) {
+              toast.error("Access denied", {
+                description: "You do not have permission to access this interview session.",
+              });
+              navigate("/generate", { replace: true });
+              return;
+            }
+            setInterview({ id: interviewId, ...data } as Interview);
           } else {
             toast.error("Scenario not found", {
               description: "The requested interview scenario does not exist or has been deleted.",
@@ -39,7 +49,7 @@ const MockInterviewPage = () => {
       }
     };
     fetchInterview();
-  }, [interviewId, navigate]);
+  }, [interviewId, userId, navigate]);
 
   if (isloading) {
     return (

@@ -14,7 +14,7 @@ import { Separator } from "./separator"
 import { Input } from "./input"
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Textarea } from "./textarea"
-import { generateAIContent } from "@/scripts"
+import { aiClient } from "@/lib/ai-client"
 import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore"
 import { db } from "@/config/firebase.config"
 import ConfirmModal from "./confirm-modal"
@@ -48,62 +48,30 @@ export const FormMockInterview = ({ initialData }: FormMockInterviewProps) => {
   const [deleting, setDeleting] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const navigate = useNavigate();
-  const { userId } = useAuth();
+  const { userId, getToken } = useAuth();
 
   const title = initialData?.position ? `Edit Scenario · ${initialData.position}` : "New Interview Scenario";
   const breadCrumbPage = initialData?.position ? "Edit Scenario" : "New Scenario";
   const actionLabel = initialData ? "Save Changes" : "Create Scenario";
 
-  const cleanAIResponse = (response: string) => {
-    let cleanedResponse = response.trim();
-    cleanedResponse = cleanedResponse.replace(/(json|```|`)/g, "");
-
-    const jsonMatch = cleanedResponse.match(/\[.*\]/s);
-    if (jsonMatch) {
-      try {
-        const parsed = JSON.parse(jsonMatch[0]);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      } catch (error) {
-        console.error("Error parsing JSON:", error);
-      }
-    }
-    throw new Error("Unable to parse structured interview questions from AI response.");
-  };
-
   const generateAIResponse = async (data: FormData) => {
-    const prompt = `
-Generate EXACTLY 5 technical interview questions with detailed answers.
-
-Return ONLY valid JSON (no markdown, no code blocks, no explanations).
-
-Strict format:
-[
-  { "question": "string", "answer": "string" },
-  { "question": "string", "answer": "string" }
-]
-
-Rules:
-- Output must be a valid JSON array of 5 questions
-- Do NOT include \`\`\`, "json", or any extra text
-- Keep answers clear, structured, and professional
-- Ensure all strings are properly escaped for JSON
-
-Job Information:
-- Job Position: ${data.position}
-- Job Description: ${data.description}
-- Years of Experience Required: ${data.experience}
-- Tech Stack: ${data.techStack}
-
-Return ONLY the JSON array.
-`;
-
-    const rawResponse = await generateAIContent(prompt);
-    return cleanAIResponse(rawResponse || "");
+    const token = await getToken();
+    return aiClient.generateQuestions(data, token);
   };
 
   const onSubmit = async (data: FormData) => {
+    if (!userId) {
+      toast.error("Please sign in to save scenarios.");
+      return;
+    }
+
+    if (initialData && initialData.userId !== userId) {
+      toast.error("Access denied", {
+        description: "You do not have permission to update this scenario.",
+      });
+      return;
+    }
+
     try {
       setLoading(true);
       const aiResult = await generateAIResponse(data);
@@ -141,15 +109,23 @@ Return ONLY the JSON array.
   };
 
   const handleDelete = async () => {
-    if (!initialData) return;
+    if (!initialData || !userId) return;
+    if (initialData.userId !== userId) {
+      toast.error("Access denied", {
+        description: "You do not have permission to delete this scenario.",
+      });
+      setIsConfirmOpen(false);
+      return;
+    }
 
     try {
       setDeleting(true);
       await deleteDoc(doc(db, "interviews", initialData.id));
 
-      // Clean up orphaned answers
+      // Clean up orphaned answers scoped strictly to the authenticated user
       const answersQuery = query(
         collection(db, "answers"),
+        where("userId", "==", userId),
         where("mockIdRef", "==", initialData.id)
       );
       const answersSnap = await getDocs(answersQuery);
