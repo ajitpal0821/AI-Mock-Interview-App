@@ -15,6 +15,7 @@ import { MockLoadPage } from './routes/mock-load-page'
 import MockInterviewPage from './routes/mock-interview-page'
 import Feedback from './routes/feedback'
 import AuthHandler from './handlers/auth-handlers'
+import PerformanceAnalyst from './routes/performance-analyst'
 
 const App = () => {
   return (
@@ -44,6 +45,7 @@ const App = () => {
 
           <Route element={<Generate />} path="/generate">
             <Route index element={<Dashboard />} />
+            <Route path="analyst" element={<PerformanceAnalyst />} />
             <Route path=":interviewId" element={<CreateEditPage />} />
             <Route path="interview/:interviewId" element={<MockLoadPage />} />
             <Route path="interview/:interviewId/start" element={<MockInterviewPage />} />

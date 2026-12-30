@@ -7,7 +7,7 @@ import { db } from '@/config/firebase.config'
 import type { Interview } from '@/types'
 import { useAuth } from '@clerk/react'
 import { collection, getDocs, query, where } from 'firebase/firestore'
-import { Plus } from 'lucide-react'
+import { Plus, Sparkles } from 'lucide-react'
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -44,16 +44,27 @@ export const Dashboard = () => {
         <div className="w-full space-y-8">
             {/* Top Studio Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <Headings 
-                    title="Interview Studio" 
+                <Headings
+                    title="Interview Studio"
                     description="Configure, rehearse, and review targeted technical and behavioral interview scenarios."
                 />
-                <Link to="/generate/create">
-                    <Button className="rounded-full bg-[#1d1d1f] hover:bg-black dark:bg-white dark:hover:bg-[#f5f5f7] dark:text-[#1d1d1f] text-white text-xs px-4 py-2 font-medium shadow-none flex items-center gap-1.5 transition-all">
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Scenario</span>
-                    </Button>
-                </Link>
+                <div className="flex items-center gap-2">
+                    <Link to="/generate/analyst">
+                        <Button
+                            variant="outline"
+                            className="rounded-full border-[#d2d2d7] dark:border-neutral-700 text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs px-4 py-2 font-medium shadow-none flex items-center gap-1.5 transition-all"
+                        >
+                            <Sparkles className="w-3.5 h-3.5 text-[#86868b]" />
+                            <span>AI Analyst</span>
+                        </Button>
+                    </Link>
+                    <Link to="/generate/create">
+                        <Button className="rounded-full bg-[#1d1d1f] hover:bg-black dark:bg-white dark:hover:bg-[#f5f5f7] dark:text-[#1d1d1f] text-white text-xs px-4 py-2 font-medium shadow-none flex items-center gap-1.5 transition-all">
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>New Scenario</span>
+                        </Button>
+                    </Link>
+                </div>
             </div>
 
             {/* Quick Metrics Bar */}
@@ -95,9 +106,9 @@ export const Dashboard = () => {
                     ))
                 ) : interviews.length > 0 ? (
                     interviews.map((interview) => (
-                        <InterviewPin 
-                            key={interview.id} 
-                            interview={interview} 
+                        <InterviewPin
+                            key={interview.id}
+                            interview={interview}
                             onDelete={(deletedId) => setInterviews((prev) => prev.filter((i) => i.id !== deletedId))}
                         />
                     ))
@@ -112,7 +123,7 @@ export const Dashboard = () => {
                                 No interview scenarios yet
                             </h3>
                             <p className="text-xs text-[#86868b] leading-relaxed">
-                                Create your first customized scenario specifying job role, experience level, 
+                                Create your first customized scenario specifying job role, experience level,
                                 and technical stack to begin practicing.
                             </p>
                         </div>

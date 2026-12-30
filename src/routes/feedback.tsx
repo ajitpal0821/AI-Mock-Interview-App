@@ -37,6 +37,7 @@ import {
   Printer,
   Trash2,
   Loader2,
+  Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ConfirmModal from "@/components/ui/confirm-modal";
@@ -252,6 +253,23 @@ const Feedback = () => {
             <Printer className="w-3.5 h-3.5 text-[#86868b]" />
             <span>Export PDF</span>
           </Button>
+          <div className="flex items-center gap-2">
+            <Link to="/generate/analyst">
+              <Button
+                variant="outline"
+                className="rounded-full border-[#d2d2d7] dark:border-neutral-700 text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs px-4 py-2 font-medium shadow-none flex items-center gap-1.5 transition-all"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#86868b]" />
+                <span>AI Analyst</span>
+              </Button>
+            </Link>
+            <Link to="/generate/create">
+              <Button className="rounded-full bg-[#1d1d1f] hover:bg-black dark:bg-white dark:hover:bg-[#f5f5f7] dark:text-[#1d1d1f] text-white text-xs px-4 py-2 font-medium shadow-none flex items-center gap-1.5 transition-all">
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Scenario</span>
+              </Button>
+            </Link>
+          </div>
 
           {/* Reset Answers Button */}
           {feedbacks.length > 0 && (

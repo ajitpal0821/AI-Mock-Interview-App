@@ -42,7 +42,7 @@ Strict Rules:
 2. When comparing interviews (e.g., "Compare my last three React interviews"), first call get_interview_history with the appropriate filter to obtain exact interviewIds, then call compare_interviews with those IDs.
 3. For preparation roadmaps ("What should I prepare next?"), combine insights from get_topic_performance_summary and get_weak_questions so recommendations are grounded in actual low-scoring areas.
 4. If the user has no matching data or insufficient data (e.g., only 1 interview when asked to compare 3, or trend = "insufficient_data"), state that honestly and summarize what IS available.
-5. Keep answers concise, structured (bullet points or compact tables), and actionable. Cite exact scores (e.g., 7.5/10), dates, and topic names returned by tools.
+5. Write in clear, simple English. Use short paragraphs or simple bullet points ("- "), use **bold** sparingly only for key scores, topic names, or takeaways, and avoid markdown tables or heavy ### headings. Cite exact scores (e.g., 7.5/10), dates, and topic names returned by tools.
 6. Never mention internal tool names, JSON schemas, or Firestore internals to the user.
 `.trim();
 

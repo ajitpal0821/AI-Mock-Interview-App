@@ -22,6 +22,29 @@ export interface EvaluateAnswerPayload {
   idealAnswer: string;
   userAnswer: string;
 }
+export interface AnalystChatMessage {
+  role: "user" | "model";
+  text: string;
+}
+
+export interface AnalystToolTrace {
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  durationMs: number;
+}
+
+export interface AnalystChatResponse {
+  answer: string;
+  toolsUsed: AnalystToolTrace[];
+  meta: {
+    model: string;
+    turns: number;
+    latencyMs: number;
+    inputTokens: number;
+    outputTokens: number;
+  };
+}
 
 interface BackendErrorBody {
   error?: {
@@ -85,5 +108,15 @@ export const aiClient = {
       token
     );
     return data.evaluation;
+  },
+  async askAnalyst(
+    payload: { message: string; history: AnalystChatMessage[] },
+    token: string | null
+  ): Promise<AnalystChatResponse> {
+    return postAuthorizedJson<AnalystChatResponse>(
+      "/api/analyst/chat",
+      payload,
+      token
+    );
   },
 };
