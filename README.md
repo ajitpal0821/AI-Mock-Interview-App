@@ -25,6 +25,7 @@ An intelligent AI-powered mock interview platform built with React and Firebase.
 <img width="1900" height="2855" alt="ai mock interview 2" src="https://github.com/user-attachments/assets/849397b6-54f9-4694-99b1-ebcd1921a68e" />
 
 
+![Uploading image.png…]()
 
 
 
