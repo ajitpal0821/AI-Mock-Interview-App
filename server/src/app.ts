@@ -5,10 +5,12 @@ import { env } from "./config/env.js";
 import systemRoutes from "./routes/system.routes.js";
 import { createAiRouter, type AiRoutesDeps } from "./routes/ai.routes.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { createAnalystRouter, type AnalystRoutesDeps } from "./routes/analyst.routes.js";
 import analyticsRoutes from "./routes/analytics.routes.js";
 export interface CreateAppOptions {
   clerkHandler?: RequestHandler;
   aiRoutesDeps?: AiRoutesDeps;
+  analystRoutesDeps?: AnalystRoutesDeps;
 }
 
 export const createApp = (options: CreateAppOptions = {}) => {
@@ -38,6 +40,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
   app.use("/api/analytics", analyticsRoutes);
   // 4. API routes
   app.use("/api/ai", createAiRouter(options.aiRoutesDeps));
+  app.use("/api/analyst", createAnalystRouter(options.analystRoutesDeps));
   app.use("/api", systemRoutes);
 
   // 5. 404 & centralized error handling (must be registered last)
