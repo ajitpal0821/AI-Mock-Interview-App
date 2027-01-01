@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
     Sparkles,
     Send,
+    Square,
     RotateCcw,
     Loader2,
     CheckCircle2,
@@ -26,8 +27,10 @@ import { cn } from "@/lib/utils";
 interface UiChatMessage extends AnalystChatMessage {
     id: string;
     toolsUsed?: AnalystToolTrace[];
+    activeTools?: string[];
     latencyMs?: number;
     turns?: number;
+    isStreaming?: boolean;
     isError?: boolean;
 }
 
@@ -149,6 +152,15 @@ export const PerformanceAnalyst = () => {
     const bottomRef = useRef<HTMLDivElement | null>(null);
     const autoSentRef = useRef(false);
 
+    const abortControllerRef = useRef<AbortController | null>(null);
+    const handleStopStreaming = () => {
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        setIsLoading(false);
+        setMessages((prev) =>
+            prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false, activeTools: [] } : m))
+        );
+    };
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, isLoading]);
@@ -157,55 +169,102 @@ export const PerformanceAnalyst = () => {
         const trimmed = rawText.trim();
         if (!trimmed || isLoading) return;
 
+        const now = Date.now();
         const userMsg: UiChatMessage = {
-            id: `user_${Date.now()}`,
+            id: `user_${now}`,
             role: "user",
             text: trimmed,
         };
+        const assistantId = `model_${now + 1}`;
+        const placeholderAssistant: UiChatMessage = {
+            id: assistantId,
+            role: "model",
+            text: "",
+            toolsUsed: [],
+            activeTools: [],
+            isStreaming: true,
+        };
 
-        // Build sliding history (max 10 prior turns, excluding error placeholders)
         const historyPayload: AnalystChatMessage[] = messages
-            .filter((m) => !m.isError)
+            .filter((m) => !m.isError && m.text.trim().length > 0)
             .slice(-10)
             .map((m) => ({ role: m.role, text: m.text }));
 
-        setMessages((prev) => [...prev, userMsg]);
+        setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
         setInput("");
         setIsLoading(true);
 
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
+        const updateAssistant = (updater: (msg: UiChatMessage) => UiChatMessage) => {
+            setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? updater(m) : m))
+            );
+        };
+
         try {
             const token = await getToken();
-            const response = await aiClient.askAnalyst(
+            await aiClient.askAnalystStream(
                 { message: trimmed, history: historyPayload },
-                token
+                token,
+                {
+                    onToolStart: (name) => {
+                        updateAssistant((m) => ({
+                            ...m,
+                            activeTools: [...(m.activeTools ?? []), name],
+                        }));
+                    },
+                    onToolEnd: (tool) => {
+                        updateAssistant((m) => ({
+                            ...m,
+                            activeTools: (m.activeTools ?? []).filter((t) => t !== tool.name),
+                            toolsUsed: [
+                                ...(m.toolsUsed ?? []),
+                                { name: tool.name, args: {}, ok: tool.ok, durationMs: tool.durationMs },
+                            ],
+                        }));
+                    },
+                    onToken: (chunkText) => {
+                        updateAssistant((m) => ({
+                            ...m,
+                            text: m.text + chunkText,
+                        }));
+                    },
+                    onDone: (doneData) => {
+                        updateAssistant((m) => ({
+                            ...m,
+                            text: m.text || doneData.answer,
+                            toolsUsed: doneData.toolsUsed,
+                            activeTools: [],
+                            latencyMs: doneData.meta.latencyMs,
+                            turns: doneData.meta.turns,
+                            isStreaming: false,
+                        }));
+                    },
+                },
+                controller.signal
             );
-
-            const assistantMsg: UiChatMessage = {
-                id: `model_${Date.now()}`,
-                role: "model",
-                text: response.answer,
-                toolsUsed: response.toolsUsed,
-                latencyMs: response.meta.latencyMs,
-                turns: response.meta.turns,
-            };
-
-            setMessages((prev) => [...prev, assistantMsg]);
         } catch (error: any) {
+            // User clicked Stop -> keep whatever text already streamed cleanly
+            if (error?.name === "AbortError") {
+                return;
+            }
+
             const errMessage =
                 error?.message || "Unable to analyze your interview data right now.";
-
             toast.error("Analyst Request Failed", { description: errMessage });
 
-            setMessages((prev) => [
-                ...prev,
-                {
-                    id: `err_${Date.now()}`,
-                    role: "model",
-                    text: errMessage,
-                    isError: true,
-                },
-            ]);
+            updateAssistant((m) => ({
+                ...m,
+                text: m.text ? `${m.text}\n\n[Interrupted: ${errMessage}]` : errMessage,
+                isError: !m.text,
+                isStreaming: false,
+                activeTools: [],
+            }));
         } finally {
+            updateAssistant((m) => (m.isStreaming ? { ...m, isStreaming: false, activeTools: [] } : m));
+            abortControllerRef.current = null;
             setIsLoading(false);
         }
     };
@@ -337,7 +396,27 @@ export const PerformanceAnalyst = () => {
                                             </div>
                                         )}
                                         {msg.role === "model" && !msg.isError ? (
-                                            <FormattedAnalystText text={msg.text} />
+                                            msg.text ? (
+                                                <div>
+                                                    <FormattedAnalystText text={msg.text} />
+                                                    {msg.isStreaming && (
+                                                        <span className="inline-block w-1.5 h-3.5 bg-[#1d1d1f] dark:bg-white animate-pulse ml-1 align-middle rounded-xs" />
+                                                    )}
+                                                </div>
+                                            ) : msg.isStreaming ? (
+                                                <div className="flex items-center gap-2 text-xs text-[#86868b]">
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1d1d1f] dark:text-white" />
+                                                    <span>
+                                                        {msg.activeTools && msg.activeTools.length > 0
+                                                            ? `Checking ${TOOL_LABELS[msg.activeTools[0]] ?? msg.activeTools[0]}...`
+                                                            : "Analyzing your interview history..."}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                <span className="text-xs italic text-[#86868b]">
+                                                    Generation stopped.
+                                                </span>
+                                            )
                                         ) : (
                                             msg.text
                                         )}
@@ -365,6 +444,15 @@ export const PerformanceAnalyst = () => {
                                                     ))}
                                                 </>
                                             )}
+                                            {msg.activeTools?.map((toolName, idx) => (
+                                                <span
+                                                    key={`${msg.id}_active_${idx}`}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-[#f5f5f7] dark:bg-neutral-800 text-[#1d1d1f] dark:text-white border border-[#d2d2d7]/60 dark:border-neutral-700"
+                                                >
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                                    <span>Checking {TOOL_LABELS[toolName] ?? toolName}...</span>
+                                                </span>
+                                            ))}
 
                                             {typeof msg.latencyMs === "number" && (
                                                 <span className="inline-flex items-center gap-1 text-[10px] text-[#86868b] ml-1">
@@ -376,16 +464,6 @@ export const PerformanceAnalyst = () => {
                                     )}
                                 </div>
                             ))}
-
-                            {/* Active Thinking / Tool Execution Indicator */}
-                            {isLoading && (
-                                <div className="flex items-start">
-                                    <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-[#fbfbfd] dark:bg-neutral-900/80 border border-[#d2d2d7]/60 dark:border-neutral-800 flex items-center gap-2.5 text-xs text-[#86868b]">
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1d1d1f] dark:text-white" />
-                                        <span>Querying your interview history &amp; synthesizing insights...</span>
-                                    </div>
-                                </div>
-                            )}
 
                             <div ref={bottomRef} />
                         </>
@@ -411,20 +489,25 @@ export const PerformanceAnalyst = () => {
                             className="min-h-[42px] max-h-[120px] resize-none rounded-2xl bg-white dark:bg-neutral-900 border-[#d2d2d7] dark:border-neutral-700 text-xs sm:text-sm py-2.5 px-4 focus-visible:ring-1 focus-visible:ring-[#1d1d1f] dark:focus-visible:ring-white"
                         />
 
-                        <Button
-                            type="submit"
-                            disabled={isLoading || input.trim().length < 2}
-                            className="rounded-full h-[42px] px-4 bg-[#1d1d1f] hover:bg-black dark:bg-white dark:hover:bg-[#f5f5f7] text-white dark:text-[#1d1d1f] shadow-none shrink-0 flex items-center gap-1.5"
-                        >
-                            {isLoading ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                                <>
-                                    <Send className="w-3.5 h-3.5" />
-                                    <span className="hidden sm:inline text-xs font-medium">Ask</span>
-                                </>
-                            )}
-                        </Button>
+                        {isLoading ? (
+                            <Button
+                                type="button"
+                                onClick={handleStopStreaming}
+                                className="rounded-full h-[42px] px-4 bg-red-600 hover:bg-red-700 text-white shadow-none shrink-0 flex items-center gap-1.5"
+                            >
+                                <Square className="w-3 h-3 fill-current" />
+                                <span className="hidden sm:inline text-xs font-medium">Stop</span>
+                            </Button>
+                        ) : (
+                            <Button
+                                type="submit"
+                                disabled={input.trim().length < 2}
+                                className="rounded-full h-[42px] px-4 bg-[#1d1d1f] hover:bg-black dark:bg-white dark:hover:bg-[#f5f5f7] text-white dark:text-[#1d1d1f] shadow-none shrink-0 flex items-center gap-1.5"
+                            >
+                                <Send className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline text-xs font-medium">Ask</span>
+                            </Button>
+                        )}
                     </form>
                 </div>
             </div>

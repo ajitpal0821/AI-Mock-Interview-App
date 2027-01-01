@@ -64,7 +64,21 @@ export interface AnalystChatResponse {
         outputTokens: number;
     };
 }
+export type AnalystStreamEvent =
+    | { type: "tool_start"; name: string }
+    | { type: "tool_end"; name: string; ok: boolean; durationMs: number }
+    | { type: "token"; text: string }
+    | { type: "done"; answer: string; toolsUsed: ToolTraceItem[]; meta: AnalystChatResponse["meta"] };
 
+export interface AnalystService {
+    chat(userId: string, request: AnalystChatRequest): Promise<AnalystChatResponse>;
+    chatStream?(
+        userId: string,
+        request: AnalystChatRequest,
+        onEvent: (event: AnalystStreamEvent) => void,
+        signal?: AbortSignal
+    ): Promise<AnalystChatResponse>;
+}
 export interface ModelTurnResult {
     text?: string;
     functionCalls?: FunctionCall[];
@@ -78,6 +92,13 @@ export interface AnalystModelRunner {
         model: string;
         contents: Content[];
         systemInstruction: string;
+    }): Promise<ModelTurnResult>;
+    generateTurnStream?(params: {
+        model: string;
+        contents: Content[];
+        systemInstruction: string;
+        onToken: (text: string) => void;
+        signal?: AbortSignal;
     }): Promise<ModelTurnResult>;
 }
 
@@ -135,6 +156,65 @@ const defaultModelRunner: AnalystModelRunner = {
             modelContent: response.candidates?.[0]?.content,
             inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
             outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+        };
+    },
+    async generateTurnStream({ model, contents, systemInstruction, onToken, signal }) {
+        const ai = getGeminiClient();
+        const stream = await withTimeout(
+            ai.models.generateContentStream({
+                model,
+                contents,
+                config: {
+                    temperature: 0.2,
+                    topP: 0.85,
+                    maxOutputTokens: 2048,
+                    systemInstruction,
+                    tools: [{ functionDeclarations: ANALYST_TOOL_DECLARATIONS }],
+                    safetySettings: SAFETY_SETTINGS,
+                    abortSignal: signal,
+                },
+            }),
+            env.GEMINI_TIMEOUT_MS
+        );
+
+        let fullText = "";
+        const collectedCalls: FunctionCall[] = [];
+        const collectedParts: Part[] = [];
+        let inputTokens = 0;
+        let outputTokens = 0;
+
+        for await (const chunk of stream) {
+            if (signal?.aborted) {
+                break;
+            }
+
+            const parts = chunk.candidates?.[0]?.content?.parts;
+            if (parts && parts.length > 0) {
+                collectedParts.push(...parts);
+            }
+
+            if (chunk.functionCalls && chunk.functionCalls.length > 0) {
+                collectedCalls.push(...chunk.functionCalls);
+            }
+
+            const deltaText = chunk.text;
+            if (deltaText) {
+                fullText += deltaText;
+                onToken(deltaText);
+            }
+
+            if (chunk.usageMetadata) {
+                inputTokens = chunk.usageMetadata.promptTokenCount ?? inputTokens;
+                outputTokens = chunk.usageMetadata.candidatesTokenCount ?? outputTokens;
+            }
+        }
+
+        return {
+            text: fullText.trim(),
+            functionCalls: collectedCalls.length > 0 ? collectedCalls : undefined,
+            modelContent: collectedParts.length > 0 ? { role: "model", parts: collectedParts } : undefined,
+            inputTokens,
+            outputTokens,
         };
     },
 };
@@ -317,6 +397,179 @@ export const createAnalystService = (deps: AnalystServiceDeps = {}): AnalystServ
             throw new AppError(
                 502,
                 "Unable to generate performance analysis right now. Please try again shortly.",
+                "AI_PROVIDER_ERROR",
+                env.NODE_ENV === "development" && lastError instanceof Error
+                    ? { cause: lastError.message }
+                    : undefined
+            );
+        },
+        async chatStream(
+            userId: string,
+            request: AnalystChatRequest,
+            onEvent: (event: AnalystStreamEvent) => void,
+            signal?: AbortSignal
+        ): Promise<AnalystChatResponse> {
+            const overallStart = Date.now();
+            let cachedSnapshot: UserAnalyticsSnapshot | null = null;
+            const getSnapshotOnce = async (): Promise<UserAnalyticsSnapshot> => {
+                if (!cachedSnapshot) {
+                    cachedSnapshot = await repo.getUserSnapshot(userId);
+                }
+                return cachedSnapshot;
+            };
+
+            const initialContents: Content[] = [
+                ...request.history.map((m) => ({
+                    role: m.role,
+                    parts: [{ text: m.text }],
+                })),
+                { role: "user", parts: [{ text: request.message }] },
+            ];
+
+            let lastError: unknown = null;
+            let allTimedOut = true;
+
+            for (const modelName of models) {
+                const contents: Content[] = [...initialContents];
+                const toolsUsed: ToolTraceItem[] = [];
+                let totalInputTokens = 0;
+                let totalOutputTokens = 0;
+                let emittedAnyToken = false;
+
+                try {
+                    for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
+                        if (signal?.aborted) {
+                            throw new AppError(499, "Client disconnected.", "CLIENT_ABORTED");
+                        }
+
+                        const turnResult = modelRunner.generateTurnStream
+                            ? await modelRunner.generateTurnStream({
+                                model: modelName,
+                                contents,
+                                systemInstruction: ANALYST_SYSTEM_INSTRUCTION,
+                                onToken: (text) => {
+                                    emittedAnyToken = true;
+                                    onEvent({ type: "token", text });
+                                },
+                                signal,
+                            })
+                            : await modelRunner.generateTurn({
+                                model: modelName,
+                                contents,
+                                systemInstruction: ANALYST_SYSTEM_INSTRUCTION,
+                            });
+
+                        totalInputTokens += turnResult.inputTokens ?? 0;
+                        totalOutputTokens += turnResult.outputTokens ?? 0;
+
+                        const calls = turnResult.functionCalls ?? [];
+
+                        if (calls.length === 0) {
+                            const answer = turnResult.text?.trim();
+                            if (!answer) {
+                                throw new Error(`Model "${modelName}" returned an empty streamed response.`);
+                            }
+
+                            // Fallback for non-streaming mock runners in tests
+                            if (!emittedAnyToken) {
+                                onEvent({ type: "token", text: answer });
+                            }
+
+                            const meta: AnalystChatResponse["meta"] = {
+                                model: modelName,
+                                turns: turn,
+                                latencyMs: Date.now() - overallStart,
+                                inputTokens: totalInputTokens,
+                                outputTokens: totalOutputTokens,
+                            };
+
+                            console.info(
+                                JSON.stringify({
+                                    event: "analyst_stream_success",
+                                    userId,
+                                    model: modelName,
+                                    turns: turn,
+                                    toolsUsed: toolsUsed.map((t) => t.name),
+                                    latencyMs: meta.latencyMs,
+                                    inputTokens: totalInputTokens,
+                                    outputTokens: totalOutputTokens,
+                                })
+                            );
+
+                            onEvent({ type: "done", answer, toolsUsed, meta });
+                            return { answer, toolsUsed, meta };
+                        }
+
+                        const modelTurn: Content = turnResult.modelContent ?? {
+                            role: "model",
+                            parts: calls.map((call) => ({ functionCall: call })),
+                        };
+                        contents.push(modelTurn);
+
+                        const snapshot = await getSnapshotOnce();
+                        const responseParts: Part[] = [];
+
+                        for (const call of calls) {
+                            const toolName = call.name ?? "unknown_tool";
+                            const toolArgs = (call.args ?? {}) as Record<string, unknown>;
+                            const toolStart = Date.now();
+
+                            onEvent({ type: "tool_start", name: toolName });
+                            const execResult = executeAnalystTool(toolName, toolArgs, snapshot, getNow());
+                            const durationMs = Date.now() - toolStart;
+                            onEvent({ type: "tool_end", name: toolName, ok: execResult.ok, durationMs });
+
+                            toolsUsed.push({ name: toolName, args: toolArgs, ok: execResult.ok, durationMs });
+
+                            responseParts.push({
+                                functionResponse: {
+                                    ...(call.id ? { id: call.id } : {}),
+                                    name: toolName,
+                                    response: execResult.ok
+                                        ? { output: execResult.output }
+                                        : { error: execResult.error },
+                                },
+                            });
+                        }
+
+                        contents.push({ role: "user", parts: responseParts });
+                    }
+
+                    throw new AppError(
+                        502,
+                        "The analyst needed too many reasoning steps. Please try a more specific question.",
+                        "ANALYST_MAX_TURNS_EXCEEDED"
+                    );
+                } catch (err) {
+                    if (err instanceof AppError && (err.code === "CLIENT_ABORTED" || err.code === "ANALYST_MAX_TURNS_EXCEEDED")) {
+                        throw err;
+                    }
+                    // Never silently restart a fallback model if tokens were already streamed to the UI
+                    if (emittedAnyToken) {
+                        throw new AppError(502, "Stream interrupted mid-response. Please try again.", "STREAM_INTERRUPTED");
+                    }
+                    if (!(err instanceof TimeoutError)) {
+                        allTimedOut = false;
+                    }
+                    lastError = err;
+                    console.warn(
+                        JSON.stringify({
+                            event: "analyst_stream_fallback",
+                            model: modelName,
+                            userId,
+                            error: err instanceof Error ? err.message : String(err),
+                        })
+                    );
+                }
+            }
+
+            if (allTimedOut) {
+                throw new AppError(504, "The Performance Analyst took too long to respond.", "AI_TIMEOUT");
+            }
+
+            throw new AppError(
+                502,
+                "Unable to stream performance analysis right now. Please try again shortly.",
                 "AI_PROVIDER_ERROR",
                 env.NODE_ENV === "development" && lastError instanceof Error
                     ? { cause: lastError.message }

@@ -34,6 +34,66 @@ export const createAnalystRouter = (deps: AnalystRoutesDeps = {}) => {
         const result = await service.chat(req.userId!, payload);
         res.status(200).json(result);
     });
+    /**
+ * POST /api/analyst/chat/stream
+ * Streams live tool-execution status and token-by-token Gemini responses over SSE.
+ */
+    router.post("/chat/stream", async (req: AuthenticatedRequest, res) => {
+        // 1. Validate BEFORE setting SSE headers (so invalid body returns standard HTTP 400)
+        const payload = AnalystChatRequestSchema.parse(req.body);
+
+        // 2. Open SSE stream
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no"); // Disables Nginx/proxy buffering in prod
+        res.flushHeaders();
+
+        const abortController = new AbortController();
+
+        // Use res.on("close") (NOT req.on("close"), which fires early on POST body end in Node 18+)
+        res.on("close", () => {
+            if (!res.writableEnded) {
+                abortController.abort();
+            }
+        });
+
+        const writeSse = (event: string, data: unknown) => {
+            if (res.writableEnded || abortController.signal.aborted) return;
+            res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+
+        try {
+            if (service.chatStream) {
+                await service.chatStream(
+                    req.userId!,
+                    payload,
+                    (evt) => {
+                        const { type, ...rest } = evt;
+                        writeSse(type, rest);
+                    },
+                    abortController.signal
+                );
+            } else {
+                // Graceful fallback if an injected service only implements chat()
+                const result = await service.chat(req.userId!, payload);
+                writeSse("token", { text: result.answer });
+                writeSse("done", result);
+            }
+        } catch (error) {
+            if (!abortController.signal.aborted) {
+                const message =
+                    error instanceof Error
+                        ? error.message
+                        : "An error occurred while streaming your analysis.";
+                writeSse("error", { message });
+            }
+        } finally {
+            if (!res.writableEnded) {
+                res.end();
+            }
+        }
+    });
 
     return router;
 };

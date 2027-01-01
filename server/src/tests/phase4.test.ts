@@ -283,4 +283,64 @@ describe("Phase 4 — Gemini Function-Calling Analyst Orchestrator", () => {
             server.close();
         }
     });
+    it("6. POST /api/analyst/chat/stream emits SSE tool_start, tool_end, token, and done events", async () => {
+        const mockAuth: RequestHandler = (req: AuthenticatedRequest, _res, next) => {
+            req.userId = "user_alice";
+            next();
+        };
+
+        let turn = 0;
+        const streamingService = createAnalystService({
+            repo: { async getUserSnapshot(uid) { return buildSnapshot(uid); } },
+            models: ["gemini-2.5-flash"],
+            modelRunner: {
+                async generateTurn() {
+                    throw new Error("Should use generateTurnStream");
+                },
+                async generateTurnStream({ onToken }) {
+                    turn += 1;
+                    if (turn === 1) {
+                        return {
+                            functionCalls: [{ id: "c1", name: "get_interview_history", args: { limit: 2 } }],
+                            inputTokens: 100,
+                            outputTokens: 20,
+                        };
+                    }
+                    onToken("Your last score ");
+                    onToken("was 9/10.");
+                    return { text: "Your last score was 9/10.", inputTokens: 180, outputTokens: 25 };
+                },
+            },
+        });
+
+        const app = createApp({
+            clerkHandler: (_req, _res, next) => next(),
+            analystRoutesDeps: { authMiddleware: mockAuth, service: streamingService },
+        });
+
+        const server: Server = await new Promise((resolve) => {
+            const s = app.listen(0, () => resolve(s));
+        });
+
+        try {
+            const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            const res = await fetch(`${baseUrl}/api/analyst/chat/stream`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "What was my last score?" }),
+            });
+
+            assert.equal(res.status, 200);
+            assert.ok(res.headers.get("content-type")?.includes("text/event-stream"));
+
+            const rawStream = await res.text();
+            assert.ok(rawStream.includes("event: tool_start"));
+            assert.ok(rawStream.includes("event: tool_end"));
+            assert.ok(rawStream.includes('event: token\ndata: {"text":"Your last score "}'));
+            assert.ok(rawStream.includes('event: token\ndata: {"text":"was 9/10."}'));
+            assert.ok(rawStream.includes("event: done"));
+        } finally {
+            server.close();
+        }
+    });
 });

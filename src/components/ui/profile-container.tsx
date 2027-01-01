@@ -18,7 +18,7 @@ export const Profilecontainer = () => {
     <div className="flex items-center gap-2.5">
       {isSignedIn ? (
         <div className="flex items-center p-0.5 rounded-full border border-[#d2d2d7] dark:border-neutral-700 hover:border-[#86868b] transition-colors">
-          <UserButton 
+          <UserButton
             afterSignOutUrl="/"
             appearance={{
               elements: {
